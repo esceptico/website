@@ -1,0 +1,154 @@
+---
+title: Voice Interaction Models
+summary: Fine-tuning Gemma 4 E4B on one GPU so it listens continuously and starts, updates, or drops background tasks mid-sentence.
+date: 2026-11-25
+tags: [audio, streaming, grpo, gemma, agents]
+---
+
+What if your agent could do work before you even finish your sentence?
+
+<InteractionReplay />
+
+# Why
+
+Two posts caught my attention:
+
+- [Thinking Machines' Interaction Models](https://thinkingmachines.ai/blog/interaction-models/) showed what real-time voice agents should feel like: fast user-facing model, which decides when to speak, act, delegate work, or stay silent. 276b MoE trained from scratch.
+- [Rajan's Tiny Interaction Models](https://www.rajan.sh/tiny-interaction-models) showed you don't need a full training from scratch to learn that loop. A small LoRA SFT + DPO pass on six discrete actions (`idle`, `mark`, `delegate`, `integrate`, `skip`, `respond`) already gets pretty far. His work was on text input.
+
+I really liked this idea, since current state of voice agents looks like "you talk, they listen, and only after there's any response or action". Sounds not async enough for me. So i decided to try to implement something similar with small model.
+
+If I say *"check our exps and report if there's something interesting"*, the model should start to look for experiments outputs right after "exps" asynchronously, so we could have a chance to check it before i even finish my sentence.
+
+Another example: when i talk with some agent, i would like to have some async response on my words, based on their current state. Sometimes i can be drifting away from the topic, and i need to get some feedback on my words to bring me back on track.
+
+Concurrent models are starting to show up in research too (like [DuplexSLA](https://arxiv.org/abs/2605.20755) and [Heard Enough to Act](https://arxiv.org/abs/2610.34653), funny that i noticed it only after starting this work lol), and some live voice APIs (such as [Gemini Live](https://ai.google.dev/gemini-api/docs/live-tools)) support nonblocking async tool calls. Even so, most turn-based setups wait for silence, and **voice APIs don't let you train your own policy**.
+
+So i finetuned [Gemma 4 E4B IT](https://huggingface.co/google/gemma-4-E4B-it) to reproduce that loop at small scale and tailor it toward a personal assistant, kinda.
+
+# How
+
+Based on TM post, instead of transcribing speech to text, the model receives **raw audio in 400 ms slices** inside one continuous conversation.
+
+I took this approach and applied Rajan's action tags (a bit changed to fit my use case) to it. After each slice it outputs one line choosing one of five actions:
+
+```text
+[400 ms audio] -> wait
+[400 ms audio] -> delegate t1: Search flights from Chicago to Lisbon in early March
+[400 ms audio] -> wait
+[400 ms audio] -> [progress t1] Working on: Search flights from Chicago to Lisbon...
+[400 ms audio] -> update t1: nonstop flights only
+[400 ms audio] -> [result t1] hits=3 | ORD-LIS Mar 3 nonstop $684; Mar 5 nonstop $712; Mar 4 1-stop $529
+[400 ms audio] -> say t1: Two nonstop options, March 3rd at $684 or March 5th at $712.
+```
+
+| Action | What it does |
+|---|---|
+| `wait` | Do nothing. |
+| `delegate` | Start a background task. |
+| `update` | Patch a task that is still running when the user adds a constraint. |
+| `say` | Speak a short answer or ask before doing something irreversible. |
+| `skip` | Drop a result the user no longer wants. |
+
+
+## Data
+
+In the best *YOLO* traditions i did not plan the final dataset upfront. It grew across six runs (`r1` to `r6`, ending around a thousand short recordings, mostly synthetic voices plus some real phone calls). Every slice came from something that broke when i actually talked to the model. Quite frankly, it's not even close to being a good dataset, but i was just curious to see how good it can get without paying too much attention to dataset.
+
+Early checkpoints fired on words like *"flights"* or *"delete"* even when operator / user was talking to someone else or reading text aloud. Adding **"stay completely quiet" clips** with background voices, plus safety clips where the model searches right away but asks before booking or deleting, cut almost all false triggers.
+
+Through `r3`, the model also **copy-pasted tool outputs** into `say` word for word. Unifying the format to "tool call"-like almost completely eliminated this problem, removing echoing completely.
+
+In `r5`, I hit **prompt overfitting**; the setup was pretty simple: one seed prompt + `voice / text / tool calls` right after. It was pretty dumb from me to not include some more diverse examples in the dataset tho.
+The main iteration idea was to contrast **proactive vs eager** behavior on the same audio: usually, i want to control the proactiveness of the model, so i added some examples where i would like to have some async response on my words, based on their current state; just like i mentioned in the beginning.
+
+Finally, `r6` added contrastive **`update` vs. `replaces`** examples so additional constraints from the user patch a running task while pivots still replace it.
+
+### Progress
+
+To see if synth training can be applied to real world (ish), i ran every checkpoint on two checks. Each containing 10 recordings:
+- **Mid-speech hits**: real human tool-calling audios from [Full-Duplex-Bench](https://github.com/DanielLin94144/Full-Duplex-Bench) (flights, boots, rentals, currency conversions). This is a timing check if the model started the lookup while the person is still speaking. It does not measure argument accuracy or write safety (for instance, `r6` still misheard order `GG5` as `ggg5` and delegated a flight booking without asking first on one audio).
+- **False alarms**: silent recordings (phone calls to someone, reading PR comments aloud, abrupt thought about something else). Any action counts as a failure.
+
+| Run | Main change | Mid-speech hits (/10) | False alarms (/10) | Takeaway |
+|---|---|---:|---:|---|
+| `r1`-`r2` | 8 kHz to 16 kHz audio | — | — | Native audio clock works on unseen voices |
+| `r3` / `r3-grpo` | silent recordings, write safety, first GRPO | 5 to **10** | 0 to 2 | overfit on false alarms |
+| `r4` / `r4-grpo` | raw tool records vs `say` echo | 8 to **9** | **1** | stopped verbatim echoing, fixed negative drift |
+| `r5` / `r5-grpo` | paraphrased prompts, proactive mode, spoken rules | 9 to **10** | 0 to 3 | fixed prompt overfitting |
+| **`r6` (SFT)** | 5th action: in-flight `update` | **10** | **0** | **best overall balance (current default)** |
+| `r6-grpo` (v1) | Conservative 5-way GRPO | **10** | **1** | good proactive recall, dropped eager replies |
+| `r6-grpo-v2` | Aggressive 5-way GRPO | **10** | 7 | fixed live reply bugs and real-human `update`, triggers too often |
+
+## Your favorite part about RL
+
+SFT can achieve high per-slice accuracy but can still feel a bit weird and *sluggish* live. That's quite obvious: during SFT the model always sees a clean history; irl, **one missed action just cascades** the further ones. Not quite surprising.
+
+To fix that, i ran a really small [GRPO](/log/sapo) pass over short windows. Basically, we're checking if an action fired near the right moment (and penalizes firing on silent clips or ignoring finished results). You may notice that this can (and will) lead to reward hacking, but this is kinda stuff i won't perceived as a failure – i wanted to understand how this approach works in general.
+
+To keep RL from hurting text quality, apply updates only to the **first decision token** on each slice (`wait`, `delegate`, `update`, `say`, `skip`), while the rest of each line stays greedy.
+
+In early runs (`r3`, `r4`), rl helped. When SFT still missed half of the real recordings, GRPO **doubled it to `10/10`** and made `skip` recall stronger. Playing with sampling only on silent clips also fixed false alarm drift, because without occasional misfires all four rollouts stayed quiet and produced ~zero gradient.
+
+By r6, once plain SFT already hit 10/10 on "eval" (it's physically painful to call 10 samples "eval") and 0/10 false alarms, GRPO **turned into a seesaw**. Punish wrong actions too hard and it hides behind wait and drops answers; flip the penalty and update starts firing on real voice, but false alarms jump to 7/10. Not surprising with a dumb rubric tho.
+
+
+# Stateful audio cache
+
+Out of the box, live inference was laggy. Because default gemma's audio encoder has no memory between chunks, every 0.4 second tick had to re-encode the last 4 seconds of audio from scratch and **throw away 90%** of the result. Thinky's model does not have this problem: all the audio is fed straight into the main transformer, so it can reuse the previous state without this obscure stuff i did.
+
+Gemma 4's 12-layer audio conformer has zero lookahead (well its stride-2 conv frontend looks ~30 ms ahead, which i handle by holding back one 40 ms token, so let's call it zero lol). That means i can save a small rolling cache of the encoder's previous state, **about ~1.2 MB**, and run each new 0.4 second slice through once.
+
+<AudioTowerDiagram />
+
+With this cache and merged LoRA, GPU compute came down from about **126 ms to around 60 ms** per tick. One persistent WebSocket connection to my mac from Modal and streaming then cut the network delay on top of that.
+
+Yet it still feels like extra plumbing. Models that feed audio embeddings straight into the main transformer keep **everything in one cache** with no separate encoder state to manage. Thinky's [SGLang streaming sessions PR](https://github.com/sgl-project/sglang/pull/19171) shows how clean serving gets when you do not need a second cache.
+
+# What is still broken
+
+Running this live on real speech makes the remaining rough edges obvious:
+
+0. **Data is quite damn bad.** Kokoro TTS is too synthetic. ideally you want either have the best TTS in the market or something real.
+1. **Fast workers race with `update`.** If a tool returns 300 ms before you finish adding *"actually, nonstop only"*, the task is already closed, so `update` cannot fire. The model has to filter the answer in `say` or start a replacement task.
+2. **Two similar lookups in a row** get confused for replacements. If you ask for two blog posts back-to-back before the first returns, the model sometimes treats the second as replacing the first and skips the first result. Two different kinds of lookups work fine in parallel.
+3. **Draining two finished results** at the same pause is flaky on shy checkpoints. Sometimes the model speaks the first answer and drops back to `wait`, forgetting the second.
+4. **Action set feels not native** for the general use. I am not really sure how TM doing that (by the blog i can assume they are delegating tool calls fully to the main model, but idk), yet IMO small and fast models should be able to do that independently. Usually personal assistants are not too complex, so they can handle that by themselves.
+
+# Appendix
+
+## Latency
+
+Moving from per-tick remote RPCs and 4 s re-encoding to a persistent WebSocket, stateful audio cache, and token streaming cut perceived response latency from ~486 ms down to ~131 ms to first token:
+
+<EvolutionBench view="latency" />
+
+## Raw tool output vs. spoken replies
+
+Splitting raw structured worker records from short spoken replies stopped the foreground model from reading tool text word for word:
+
+<EvolutionBench view="synthesis" />
+
+## Prompt checks
+
+Spot-checks on prompt generalization, unseen live rules, and the unadapted Gemma 4 baseline:
+
+<EvolutionBench view="prompts" />
+
+## Notes
+
+- **Training.** LoRA fine-tune on `google/gemma-4-E4B-it`, trained on roughly a thousand short recordings (mostly Kokoro TTS plus some real phone calls) with varied system prompts.
+- **Keeping the audio clock moving.** Each 400 ms slice caps generation to a short burst of tokens so long answers never stall the mic. Incoming audio buffers during it, then gets appended straight into the same KV cache before the model finishes the sentence. Every minute, the session resets its cache and replays the last 16 seconds of audio embeddings plus a short text log of older events so it does not forget what you just said. Glad gemini proposed this idea :D
+    - Anyway, it looks like a hack. for me it was a simple way to somehow manage streaming without lags, nothing more.
+- **Action-only GRPO.** Samples four rollouts per short window and applies updates only to the first decision token (`wait`, `delegate`, `update`, `say`, `skip`) while keeping phrasing greedy. Higher sampling temperature on silent clips creates occasional misfires for the scorer to push down. Prob should have bigger groups?
+- **Stateful audio cache.** Holds a small rolling buffer (~1.2 MB) of previous audio frames across the encoder layers. This allows each new slice runs through once instead of re-encoding a 4-second window.
+
+# References
+
+- **Thinking Machines Lab (2026).** [Interaction Models](https://thinkingmachines.ai/blog/interaction-models/), 200 ms alternating audio/video/text streams, foreground/background split, and [SGLang streaming sessions PR #19171](https://github.com/sgl-project/sglang/pull/19171).
+- **Rajan Agarwal (2026).** [Tiny Interaction Models](https://www.rajan.sh/tiny-interaction-models), LoRA SFT + DPO post-training on six discrete stream decisions over typed text.
+- **Zhang et al. (2026).** [DuplexSLA](https://arxiv.org/abs/2605.20755), full-duplex speech-language-action model sharing a 160 ms timeline with in-conversation planning and tool calls.
+- **Peng et al. (2026).** [Heard Enough to Act](https://arxiv.org/abs/2610.34653), chunk-level early tool calling on spoken dialogue.
+- **KRAFTON AI (2026).** [Raon SpeechChat](https://github.com/krafton-ai/Raon-SpeechChat-Demo), 80 ms streaming audio decision loop.
+- **Full-Duplex-Bench.** [Real human 16 kHz tool-calling recordings](https://github.com/DanielLin94144/Full-Duplex-Bench) used for zero-shot evaluation and the playable demos above.
+- **Google DeepMind (2026).** [Gemma 4 E4B IT](https://huggingface.co/google/gemma-4-E4B-it), open 4B multimodal model with a causal 12-layer conformer audio encoder (40 ms frontend holdback).

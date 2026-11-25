@@ -12,6 +12,9 @@ import { Flicker } from './interactive/Flicker';
 import { Decay } from './interactive/Decay';
 import { RopeDevice } from '@/components/iso/RopeDevice';
 import { SapoBench } from '@/components/iso/SapoBench';
+import { InteractionReplay } from './interactive/interaction/InteractionReplay';
+import { AudioTowerDiagram } from './interactive/interaction/AudioTowerDiagram';
+import { EvolutionBench } from './interactive/interaction/EvolutionBench';
 import { HeadingWithAnchor } from './interactive/HeadingWithAnchor';
 import { SECTION_HEADING_CLASS } from './heading-styles';
 import { isAnnotatedPython } from '@/lib/blog/parse';
@@ -184,4 +187,7 @@ export const mdxComponents: MDXComponents = {
   Decay,
   RopeDevice,
   SapoBench,
+  InteractionReplay,
+  AudioTowerDiagram,
+  EvolutionBench,
 };
