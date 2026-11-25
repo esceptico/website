@@ -47,7 +47,7 @@ export const getTimeBasedGreeting = (): string => {
 
 
 // About Text
-export const aboutMarkdown = `i make agents reliable on long tasks. here's my [cv](/Timur_Ganiev_CV.pdf).
+export const aboutMarkdown = `i work on agents and post-training. here's my [cv](/Timur_Ganiev_CV.pdf).
 
 now i'm building:
 

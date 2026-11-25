@@ -3,7 +3,6 @@
 import type { BlogPost } from '@/lib/blog/types';
 import { ReactNode } from 'react';
 import { BlogTOC } from './BlogTOC';
-import { PostCover, hasCover } from '@/components/iso/covers';
 
 interface BlogViewerProps {
   post: BlogPost;
@@ -38,14 +37,8 @@ export function BlogViewer({ post, children }: BlogViewerProps) {
             {post.title}
           </h1>
 
-          {/* Cover and body follow the title in, slightly behind it. */}
+          {/* Body follows the title in, slightly behind it. */}
           <div className="post-in-body">
-            {hasCover(post.slug) && (
-              <div className="-mt-8 mb-14" aria-hidden="true">
-                <PostCover slug={post.slug} />
-              </div>
-            )}
-
             {children}
           </div>
         </div>

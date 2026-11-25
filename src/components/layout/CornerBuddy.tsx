@@ -1,7 +1,6 @@
 'use client';
 
 import { motion, useReducedMotion } from 'framer-motion';
-import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 // Bottom-right corner of the index and log pages.
@@ -11,9 +10,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 // The face is one of a fixed set of moods. A "resting" mood comes from the
 // world (night, idle pointer, pointer close by). A "reaction" is a short
 // mood on a timer that covers the resting mood and then expires.
-//
-// Now and then he puts headphones on. While he listens, a small level meter
-// shows beside him; it is the site's only link to /tape, on purpose a hint.
 
 type Mood =
   | 'idle' // watching the pointer
@@ -47,9 +43,6 @@ const ANNOYED_AT = 3;
 const FLEE_AT = 5;
 const GO_HOME_AFTER_MS = 12_000;
 const BACK_TO_SLEEP_MS = 60_000; // at night, after the last click
-const LISTEN_FIRST_MS = 5000;
-const LISTEN_FOR_MS = 20_000;
-const LISTEN_EVERY_MS = 50_000;
 
 function laHour(): number {
   const h = new Intl.DateTimeFormat('en-US', {
@@ -90,25 +83,6 @@ export default function CornerBuddy() {
 
   const mood: Mood = reaction ?? (asleep ? 'asleep' : dozing ? 'dozing' : near ? 'near' : 'idle');
   const face = FACES[mood];
-
-  // Headphones go on a few seconds after load, then come back now and then.
-  const [listening, setListening] = useState(false);
-  useEffect(() => {
-    if (asleep) return;
-    let off: ReturnType<typeof setTimeout>;
-    const on = () => {
-      setListening(true);
-      off = setTimeout(() => setListening(false), LISTEN_FOR_MS);
-    };
-    const first = setTimeout(on, LISTEN_FIRST_MS);
-    const again = setInterval(on, LISTEN_EVERY_MS);
-    return () => {
-      clearTimeout(first);
-      clearTimeout(off);
-      clearInterval(again);
-      setListening(false);
-    };
-  }, [asleep]);
 
   // Night in Los Angeles
   useEffect(() => {
@@ -223,11 +197,6 @@ export default function CornerBuddy() {
       transition={{ type: 'spring', stiffness: 260, damping: 24 }}
       className="fixed bottom-4 right-5 hidden md:flex items-baseline gap-3 select-none z-40 font-mono text-[var(--theme-text-muted)]"
     >
-      {listening && (
-        <Link href="/tape" aria-label="tape" title="tape" className="live-bars self-center">
-          <i /><i /><i /><i /><i />
-        </Link>
-      )}
       <button
         ref={ref}
         type="button"
@@ -238,9 +207,9 @@ export default function CornerBuddy() {
       >
       <span className="text-[10px] tracking-wider">{face.note}</span>
       <span className="whitespace-pre">
-        {listening && 'd'}(<span className={eyeClass} style={eyeStyle}>{eye}</span>
+        (<span className={eyeClass} style={eyeStyle}>{eye}</span>
         {face.mouth}
-        <span className={eyeClass} style={eyeStyle}>{eye}</span>){listening && 'b'}
+        <span className={eyeClass} style={eyeStyle}>{eye}</span>)
         {face.tail && <span className="text-[10px]">{face.tail}</span>}
       </span>
       </button>
