@@ -11,7 +11,7 @@ What if your agent could do work before you even finish your sentence?
 
 # Why
 
-Two posts caught my attention:
+This started from two posts:
 
 - [Thinking Machines' Interaction Models](https://thinkingmachines.ai/blog/interaction-models/) showed what real-time voice agents should feel like: fast user-facing model, which decides when to speak, act, delegate work, or stay silent. 276b MoE trained from scratch.
 - [Rajan's Tiny Interaction Models](https://www.rajan.sh/tiny-interaction-models) showed you don't need a full training from scratch to learn that loop. A small LoRA SFT + DPO pass on six discrete actions (`idle`, `mark`, `delegate`, `integrate`, `skip`, `respond`) already gets pretty far. His work was on text input.
