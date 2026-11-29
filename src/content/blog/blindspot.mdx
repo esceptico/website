@@ -1,0 +1,85 @@
+---
+title: Concept Blind Spots
+summary: Switching off 19 to 38 MLP neurons and one J++ direction makes Qwen3-4B and Qwen3.5-4B answer as if they never learned a topic.
+date: 2026-11-28
+tags: [mechanistic-interpretability, editing, transformers]
+---
+
+After all these “tsundere neuron” posts last month on twitter i wanted to see if i can effectively remove any concept from the model at inference time, without retraining it. 
+
+<Method />
+
+# The edit
+
+I tested this on Qwen3-4B and Qwen3.5-4B across 7 topics: Japan, Paris, Apple, Einstein, dog, blue, and red.
+
+The edit uses two forward hooks:
+- zero out the MLP neurons (19 to 38 neurons per topic)
+- use the [J++ lens](https://huggingface.co/neuronpedia/jacobian-lens) to get a vector for the topic word (like `"Japan"`), and zero out this direction from the hidden state
+
+| Model | Edit | Target broken ↑ | Other topics broken ↓ |
+|---|---|--:|--:|
+| Qwen3-4B | Neurons only | 72% | 2% |
+| Qwen3-4B | Neurons + J++ | 85% | 8% |
+| Qwen3.5-4B | Neurons only | 27% | 2% |
+| Qwen3.5-4B | Neurons + J++ | 76% | 4% |
+
+<Swaps />
+
+All 5 Paris->London changes happen with “disabled” Paris neurons alone. I actually thought it’s related to “general city” concept, but zeroing 6 general city neurons changes 0 of those 5 answers; zeroing the 3 UK neurons above alongside Paris moves 3 of 5 out of the UK.
+
+Test questions were carefully selected to never name the topic itself (*"What is the currency of the country where sushi comes from?"*) to not mix up with another experiment (with zeroing output only). Unedited Qwen3-4B still solves 104 of 158 after deleting the clue ([Min et al., 2019](https://arxiv.org/abs/1906.02900)), so the table only counts clue-dependent questions.
+
+# Finding the neurons
+
+To find these neurons, i used Goodfire's tracing method ([Interpretable Basis](https://www.goodfire.com/research/neurons-as-an-interpretable-basis)):
+- score each neuron by activation * gradient on the answer token
+- trace backward to the earlier neurons which are driving it
+- keep the ones that write the topic under J++, zero them
+- repeat until the answer flips
+
+For `Japan`, the chain looks like this: Osaka + Japan -> `L29 N562` -> `L31 N723` -> `"J"` writers.
+
+On Qwen3-4B, 87% of the neurons with the highest `activation * gradient` on a question (88% with [RelP](https://arxiv.org/abs/2508.21258)) and all 180 traced neurons are in the top 1% of their normal activations. And a sanity check: zeroing random neurons from the same layers breaks nothing, as expected.
+
+If you cluster where these neurons activate on normal text, the cleanest ones (`L29 N562` for Japan, `L29 N390` for Paris) correspond to a single topic when positive, while their negative side and noisier neurons split into 2–6 unrelated ones.
+
+# Input routes
+
+Instead of zeroing the topic neurons, you can cut ~20 input connections per neuron (the ones that activate more on this topic than on other random text; either an earlier neuron at the same token, or an earlier token through one attention head, following [Already Clean](https://already-clean.goodfire.com/)). That keeps ~88% of their activations on unrelated text, yet still breaks 24/54 topic questions. And drops damage to other topics down to 2/246.
+
+<ConceptMap />
+
+For Japan, one early neuron (`L8 N5867`) feeds 17/26 Japan neurons through attention. Cutting that neuron turns Hokkaido into Hawaii and karate into kung-fu. Paris has 2 neurons in Eiffel, and other 5 topics don't rely on any single neuron.
+
+# Ablations
+
+<Tests />
+
+Cross-token attention edges add 8 broken questions over same token alone (47 vs 39).
+
+# Depth and relearning
+
+<Depth />
+
+If you turn the hooks off after layer 12 ([UDS](https://arxiv.org/abs/2605.24614)), the neuron edit still keeps most of its effect, while the J++ direction mostly only works in the later layers.
+
+With the hooks still on, I fine-tuned a LoRA on half the facts for 30 steps ([Deeb & Roger, 2024](https://arxiv.org/abs/2410.08827)). Accuracy on the other half partly came back, while a madeup country ("Vaeloria") stayed at 0%. The blindspot mostly holds, even tho the untouched weights still remember something (we all are...).
+
+# Caveats
+
+- Cross-token routes through Qwen3.5-4B's linear-attention layers aren't cut yet
+- Almost a half of the early neurons don't map to a readable word under J++ (good point to do other experiment to untangle them tho; if they can be untangled at all)
+- Only two 4B Qwen models, small hand-written question set
+- Regex grading sux
+
+# References
+
+- **Cammarata, N. (2026).** [Neural Networks Are Already Clean](https://already-clean.goodfire.com/), Goodfire essay on native neurons, recursive generalization, and input-route offshoots.
+- **Tigges, C., Kowal, M., McGrath, T., Lewis, O., & Cammarata, N. (2026).** [Neurons as an Interpretable Basis](https://www.goodfire.com/research/neurons-as-an-interpretable-basis) ([LessWrong linkpost](https://lesswrong.com/posts/GPDhwwsFoZGwbcvdS/linkpost-neural-networks-are-already-clean-followup)), tail activations (`p97/3`), four-part input profiles, and Leiden mode merging on native MLP neurons.
+- **Rezaei Jafari, F., Eberle, O., Khakzar, A., & Nanda, N. (2025).** [RelP: Faithful and Efficient Circuit Discovery in Language Models via Relevance Patching](https://arxiv.org/abs/2508.21258), LN-rule, SwiGLU half-rule, and frozen-attention AH-rule for circuit attribution.
+- **Gurnee, W., Sofroniew, N. J., Pearce, A., et al. (2026).** [Verbalizable Representations Form a Global Workspace in Language Models](https://arxiv.org/abs/2607.15495) ([Transformer Circuits](https://transformer-circuits.pub/2026/workspace/index.html)), Jacobian lens and J-space; pre-fitted [J++ lenses on Neuronpedia](https://huggingface.co/neuronpedia/jacobian-lens) (Ayonrinde & Lindsey).
+- **Lee, J., Kim, D., & Jo, J. (2026).** [Measuring the Depth of LLM Unlearning via Activation Patching](https://arxiv.org/abs/2605.24614), Unlearning Depth Score (UDS) via layer-wise activation patching.
+- **Deeb, A., & Roger, F. (2024).** [Do Unlearning Methods Remove Information from Language Model Weights?](https://arxiv.org/abs/2410.08827), fine-tuning recovery evaluation for hidden versus erased knowledge.
+- **Min, S., Wallace, E., Singh, S., Gardner, M., Hajishirzi, H., & Zettlemoyer, L. (2019).** [Compositional Questions Do Not Necessitate Multi-hop Reasoning](https://arxiv.org/abs/1906.02900), shortcut solvability of multi-hop questions.
+- **Qwen Team.** [Qwen3-4B](https://huggingface.co/Qwen/Qwen3-4B) and [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B), the two models evaluated in this post.

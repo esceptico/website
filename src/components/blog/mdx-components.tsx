@@ -15,6 +15,7 @@ import { SapoBench } from '@/components/iso/SapoBench';
 import { InteractionReplay } from './interactive/interaction/InteractionReplay';
 import { AudioTowerDiagram } from './interactive/interaction/AudioTowerDiagram';
 import { EvolutionBench } from './interactive/interaction/EvolutionBench';
+import { Method, Swaps, ConceptMap, Tests, Depth } from '@/components/blindspot';
 import { HeadingWithAnchor } from './interactive/HeadingWithAnchor';
 import { SECTION_HEADING_CLASS } from './heading-styles';
 import { isAnnotatedPython } from '@/lib/blog/parse';
@@ -115,9 +116,9 @@ export const mdxComponents: MDXComponents = {
     return <a className="hover-link" {...(isExternal ? { target: '_blank', rel: 'noopener noreferrer' } : {})} {...props} />;
   },
   
-  ul: (props) => <ul className="my-3 list-disc pl-5 text-[var(--theme-text-secondary)] marker:text-[var(--theme-text-muted)]" {...props} />,
+  ul: (props) => <ul className="my-3 list-disc pl-6 text-[var(--theme-text-secondary)] leading-relaxed marker:text-[var(--theme-text-muted)]" {...props} />,
   
-  ol: (props) => <ol className="my-3 list-decimal pl-5 text-[var(--theme-text-secondary)] marker:text-[var(--theme-text-muted)] marker:font-mono marker:text-[0.85em]" {...props} />,
+  ol: (props) => <ol className="my-3 list-decimal pl-6 text-[var(--theme-text-secondary)] leading-relaxed marker:text-[var(--theme-text-muted)] marker:tabular-nums" {...props} />,
   
   li: (props) => <li className="pl-1 my-1" {...props} />,
   
@@ -190,4 +191,9 @@ export const mdxComponents: MDXComponents = {
   InteractionReplay,
   AudioTowerDiagram,
   EvolutionBench,
+  Method,
+  Swaps,
+  ConceptMap,
+  Tests,
+  Depth,
 };
