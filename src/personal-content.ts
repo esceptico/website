@@ -51,7 +51,7 @@ export const aboutMarkdown = `i work on agents and post-training. here's my [cv]
 
 now i'm building:
 
-* [arden](https://fromarden.com), a personal assistant for your mac, with an [open engine](https://github.com/arden-hq/arden-engine)
+* [arden](https://fromarden.com), an [open-source](https://github.com/arden-hq/arden) personal agent for mac and iphone
 * [overnight](https://github.com/arden-hq/overnight), a simulated environment for agents
 
 before that:
